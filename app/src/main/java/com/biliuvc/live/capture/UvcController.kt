@@ -72,6 +72,8 @@ class UvcController(context: Context) {
         /** 摄像头/USB 出错（主线程），实现内部已捕获异常，不会崩溃。 */
         fun onCameraError(message: String)
 
+        fun needsFrameData(): Boolean = true
+
         /** 摄像头 NV21 帧（USB 线程，勿做耗时操作）。 */
         fun onFrame(frame: UvcFrame)
     }
@@ -1024,6 +1026,7 @@ class UvcController(context: Context) {
     }
 
     private val frameCounter = java.util.concurrent.atomic.AtomicLong()
+    internal val previewFrameCount: Long get() = frameCounter.get()
     private var previewWatchdog: Runnable? = null
 
     /**
@@ -1039,19 +1042,15 @@ class UvcController(context: Context) {
         val height = size.second
         if (width <= 0 || height <= 0 || (width and 1) != 0 || (height and 1) != 0) return
         try {
-            val src = frame.duplicate()
-            src.rewind()
             val expected = width * height * 3 / 2
-            if (src.remaining() < expected) {
+            if (frame.limit() < expected) {
                 Log.w(
                     TAG,
-                    "frame too small: remaining=${src.remaining()} expected=$expected " +
+                    "frame too small: limit=${frame.limit()} expected=$expected " +
                         "(${width}x$height)"
                 )
                 return
             }
-            val data = ByteArray(expected) // 每帧独立新分配（StreamEngine 异步持有）
-            src.get(data, 0, expected)
             val count = frameCounter.incrementAndGet()
             if (count % 60L == 0L) {
                 // Helpful for diagnosing a capture card with no HDMI input (frames arrive but are black).
@@ -1059,12 +1058,17 @@ class UvcController(context: Context) {
                 var n = 0
                 var i = 0
                 while (i < width * height) {
-                    sum += (data[i].toInt() and 0xFF)
+                    sum += (frame.get(i).toInt() and 0xFF)
                     n++
                     i += 97
                 }
                 Log.i(TAG, "frames=$count luma=${if (n > 0) sum / n else 0} size=${width}x$height")
             }
+            if (!l.needsFrameData()) return
+            val data = ByteArray(expected)
+            val src = frame.duplicate()
+            src.rewind()
+            src.get(data)
             l.onFrame(UvcFrame(data, width, height, System.nanoTime() / 1000L))
         } catch (t: Throwable) {
             // native 线程绝不能抛异常。

@@ -11,8 +11,8 @@ android {
         applicationId = "com.biliuvc.live"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "1.0.12"
+        versionCode = 14
+        versionName = "1.0.13"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

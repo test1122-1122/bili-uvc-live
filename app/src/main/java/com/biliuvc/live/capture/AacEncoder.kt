@@ -54,6 +54,12 @@ class AacEncoder(
         fun onError(message: String)
     }
 
+    internal val monitor = Pcm16Monitor()
+
+    @Volatile
+    internal var microphoneActive = false
+        private set
+
     private val lifecycleLock = Any()
     private val running = AtomicBoolean(false)
 
@@ -153,6 +159,7 @@ class AacEncoder(
                     "recordBuffer=$recordBufferSize"
             )
             // 与 UVC 视频帧使用同一个单调时钟基准（nanoTime），便于 RtmpPublisher 统一 rebase。
+            microphoneActive = true
             val basePtsUs = System.nanoTime() / 1000L
 
             val bufferInfo = MediaCodec.BufferInfo()
@@ -194,6 +201,7 @@ class AacEncoder(
                     }
                     inputBuffer.clear()
                     val chunk = minOf(inputBuffer.remaining(), read - offset)
+                    monitor.process(pcm, offset, chunk)
                     inputBuffer.put(pcm, offset, chunk)
                     val ptsUs = chunkStartPtsUs + offset * 1_000_000L / bytesPerSecond
                     codec.queueInputBuffer(inIndex, 0, chunk, ptsUs, 0)
@@ -212,6 +220,7 @@ class AacEncoder(
                 Log.i(TAG, "AAC encoder exit: ${t.message}")
             }
         } finally {
+            microphoneActive = false
             running.set(false)
             audioRecord = null
             try {

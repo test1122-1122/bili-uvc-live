@@ -45,7 +45,8 @@ class StreamEngine(private val context: Context) {
         val bytesSent: Long,
         val bitrateBps: Long,
         val previewFps: Int,
-        val lastError: String?
+        val lastError: String?,
+        val audioPeakDbfs: Int? = null
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -81,7 +82,6 @@ class StreamEngine(private val context: Context) {
     @Volatile
     private var supportedSizes: List<Pair<Int, Int>> = emptyList()
 
-    private val frameCounter = java.util.concurrent.atomic.AtomicLong()
     private var lastFrameCount = 0L
     private var previewFps = 0
     private var statsTicker: Runnable? = null
@@ -125,8 +125,9 @@ class StreamEngine(private val context: Context) {
             mainHandler.post { listener?.onCameraError(message) }
         }
 
+        override fun needsFrameData(): Boolean = streaming
+
         override fun onFrame(frame: com.biliuvc.live.capture.UvcFrame) {
-            frameCounter.incrementAndGet()
             val encoder = videoEncoder
             if (streaming && encoder != null) {
                 encoder.encodeNv21Frame(frame.nv21, frame.timestampUs)
@@ -147,6 +148,13 @@ class StreamEngine(private val context: Context) {
     }
 
     fun isStreaming(): Boolean = streaming
+
+    val microphoneMuted: Boolean?
+        get() = audioEncoder?.takeIf { it.microphoneActive }?.monitor?.muted
+
+    fun toggleMicrophoneMute() {
+        audioEncoder?.takeIf { it.microphoneActive }?.monitor?.toggleMute()
+    }
 
     fun isCameraOpened(): Boolean = cameraOpened
 
@@ -334,12 +342,12 @@ class StreamEngine(private val context: Context) {
 
     private fun startStatsTicker() {
         stopStatsTicker()
-        lastFrameCount = frameCounter.get()
+        lastFrameCount = uvc.previewFrameCount
         val ticker = object : Runnable {
             override fun run() {
                 val pub = publisher ?: return
                 val stats = pub.stats
-                val count = frameCounter.get()
+                val count = uvc.previewFrameCount
                 val delta = (count - lastFrameCount).coerceAtLeast(0)
                 previewFps = delta.toInt()
                 lastFrameCount = count
@@ -354,7 +362,8 @@ class StreamEngine(private val context: Context) {
                     bytesSent = stats.bytesSent,
                     bitrateBps = stats.bitrateBps,
                     previewFps = previewFps,
-                    lastError = stats.lastError
+                    lastError = stats.lastError,
+                    audioPeakDbfs = audioEncoder?.monitor?.takePeakDbfs()
                 )
                 listener?.onStats(snapshot)
                 if (streaming) mainHandler.postDelayed(this, 1000L)

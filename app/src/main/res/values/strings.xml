@@ -88,4 +88,11 @@
     <string name="live_stop_hint">直播中：再按一次返回键停止直播</string>
     <string name="camera_permission_required">需要「相机」权限才能访问 USB 摄像头。\n\nAndroid 12+ 对 UVC 视频类 USB 设备要求 App 同时拥有相机权限，否则系统会直接拒绝 USB 授权且不弹窗。请点「请求 USB 授权 / 诊断」重新授权，并在系统弹窗中选择“允许”。</string>
     <string name="login_opening_app">正在打开 B 站 App，请在 B 站中点击「确认登录」…</string>
+    <string name="mute_mic">静音</string>
+    <string name="unmute_mic">恢复声音</string>
+    <string name="stream_muted">推流已静音</string>
+    <string name="mic_silent">音频峰值：无信号</string>
+    <string name="mic_peak">音频峰值：%1$d dBFS</string>
+    <string name="copy_room_link">复制直播间链接</string>
+    <string name="room_link_copied">已复制直播间链接</string>
 </resources>

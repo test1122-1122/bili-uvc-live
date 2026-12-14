@@ -64,6 +64,8 @@ class H264Encoder(
     private val mHeight: Int = normalizeDimension(height)
     private val expectedNv21Size: Int = mWidth * mHeight * 3 / 2
 
+    private val nv12Writer = Nv12InputWriter(mWidth, mHeight)
+
     private val queue = LinkedBlockingDeque<Frame>(QUEUE_CAPACITY)
     private val queueLock = Any()
     private val lifecycleLock = Any()
@@ -374,21 +376,8 @@ class H264Encoder(
 
     /** NV21 -> NV12（Y 拷贝 + 色度 V/U 交换），写入 SemiPlanar input buffer。 */
     private fun fillSemiPlanar(inputBuffer: ByteBuffer, nv21: ByteArray): Boolean {
-        val ySize = mWidth * mHeight
-        val expected = ySize * 3 / 2
-        if (nv21.size < expected) return false
         try {
-            inputBuffer.clear()
-            inputBuffer.put(nv21, 0, ySize)
-            var i = ySize
-            val end = ySize + ySize / 2
-            while (i < end) {
-                val v = nv21[i]
-                val u = nv21[i + 1]
-                inputBuffer.put(u) // NV12: U 在前
-                inputBuffer.put(v) // V 在后
-                i += 2
-            }
+            nv12Writer.write(inputBuffer, nv21)
             return true
         } catch (t: Throwable) {
             Log.e(TAG, "fillSemiPlanar failed", t)

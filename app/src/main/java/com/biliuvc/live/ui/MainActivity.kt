@@ -2,6 +2,8 @@ package com.biliuvc.live.ui
 
 import android.Manifest
 import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
@@ -239,6 +241,18 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
                 false
             }
         }
+        binding.btnCopyRoom.setOnClickListener {
+            val roomId = session?.roomId ?: return@setOnClickListener
+            if (roomId <= 0) return@setOnClickListener
+            val clip = ClipData.newPlainText(getString(R.string.copy_room_link), "https://live.bilibili.com/$roomId")
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(clip)
+            if (android.os.Build.VERSION.SDK_INT < 33) toast(getString(R.string.room_link_copied))
+        }
+        binding.btnMute.setOnClickListener {
+            engine.toggleMicrophoneMute()
+            updateMicrophoneControls()
+        }
         binding.btnSettings.setOnClickListener { showSettings() }
         binding.btnStream.setOnClickListener {
             if (liveConnected || startInProgress) stopLiveInternal(stopBili = true) else startLiveFlow()
@@ -324,6 +338,7 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
         val s = session
         binding.btnLogin.text =
             if (s != null) getString(R.string.btn_logged_in, s.uname) else getString(R.string.btn_login)
+        binding.btnCopyRoom.visibility = if ((s?.roomId ?: 0) > 0) View.VISIBLE else View.GONE
         binding.tvSession.text = when {
             s == null -> ""
             roomInfo != null -> getString(
@@ -535,6 +550,9 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
         liveConnected = false
         startInProgress = false
         binding.btnLogin.isEnabled = true
+        binding.btnMute.visibility = View.GONE
+        binding.tvAudioLevel.visibility = View.GONE
+        binding.btnSettings.visibility = View.VISIBLE
         binding.btnSettings.isEnabled = true
         binding.btnStream.isEnabled = true
         binding.btnStream.setText(R.string.btn_start)
@@ -550,6 +568,21 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
         binding.tvStats.visibility = View.VISIBLE
         binding.btnLogin.isEnabled = false
         binding.btnSettings.isEnabled = false
+        updateMicrophoneControls()
+    }
+
+    private fun updateMicrophoneControls(peakDbfs: Int? = null) {
+        val muted = engine.microphoneMuted.takeIf { liveConnected && !stopping }
+        binding.btnMute.visibility = if (muted != null) View.VISIBLE else View.GONE
+        binding.btnSettings.visibility = if (muted == null) View.VISIBLE else View.GONE
+        binding.tvAudioLevel.visibility = if (muted != null) View.VISIBLE else View.GONE
+        if (muted == null) return
+        binding.btnMute.setText(if (muted) R.string.unmute_mic else R.string.mute_mic)
+        binding.tvAudioLevel.text = when {
+            muted -> getString(R.string.stream_muted)
+            peakDbfs == null -> getString(R.string.mic_silent)
+            else -> getString(R.string.mic_peak, peakDbfs)
+        }
     }
 
     // ------------------------------------------------------------------ StreamEngine.Listener
@@ -635,6 +668,7 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
 
     override fun onStats(snapshot: StreamEngine.StreamSnapshot) {
         binding.tvStats.visibility = View.VISIBLE
+        updateMicrophoneControls(snapshot.audioPeakDbfs)
         binding.tvStats.text = getString(
             R.string.stats_format,
             UiFormat.duration(snapshot.durationMs),
