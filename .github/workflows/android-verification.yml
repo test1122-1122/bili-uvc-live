@@ -1,0 +1,31 @@
+name: Android verification
+
+on:
+  push:
+    branches: [fix/uvc-first-frame]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@7a445ee88d4e23b52c33c8e9e1a8813b886efcf
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+      - run: bash gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - run: |
+          mkdir dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/BiliUVC-Live-1.0.14-debug.apk
+          "${ANDROID_HOME}/build-tools/34.0.0/apksigner" verify dist/BiliUVC-Live-1.0.14-debug.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: BiliUVC-Live-1.0.14-debug
+          path: dist/BiliUVC-Live-1.0.14-debug.apk
+          if-no-files-found: error

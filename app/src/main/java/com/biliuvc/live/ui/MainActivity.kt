@@ -14,6 +14,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
@@ -58,6 +59,8 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
 
     private var session: BiliSession? = null
     private var roomInfo: RoomInfo? = null
+    private var captureTimedOut = false
+    private var lastTextureUpdateMs: Long? = null
     private var currentPreviewSize: Pair<Int, Int>? = null
     private var liveConnected = false
     private var startInProgress = false
@@ -191,11 +194,19 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
             }
 
             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                lastTextureUpdateMs = null
+                captureTimedOut = false
+                binding.captureStatus.visibility = View.GONE
                 engine.setPreviewSurface(null)
                 return true
             }
 
-            override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                val now = SystemClock.elapsedRealtime()
+                val wasShowingFrames = hasRecentPreviewFrame(now)
+                lastTextureUpdateMs = now
+                if (captureTimedOut && !wasShowingFrames) showFirstFrameTimeout()
+            }
         }
     }
 
@@ -224,8 +235,11 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
                 )
             } else {
                 engine.retryUsbPermission()
-                toast(getString(R.string.usb_retry_requested))
             }
+        }
+        binding.btnCaptureRetry.setOnClickListener {
+            binding.tvCaptureStatus.setText(R.string.capture_waiting)
+            engine.retryUsbPermission()
         }
         binding.tvCamera.setOnLongClickListener {
             showUsbDiagnostics()
@@ -377,6 +391,10 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
         }
         if (!engine.isCameraOpened()) {
             toast(getString(R.string.live_need_camera))
+            return
+        }
+        if (!engine.isCameraReady()) {
+            if (captureTimedOut) showFirstFrameTimeout() else toast(getString(R.string.capture_waiting))
             return
         }
         if (s.roomId <= 0) {
@@ -589,6 +607,7 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
 
     override fun onCameraDevices(devices: List<UvcDeviceInfo>) {
         if (devices.isEmpty()) {
+            binding.btnUsbRetry.setText(R.string.btn_usb_retry)
             binding.centerHint.visibility = View.VISIBLE
             binding.btnUsbRetry.visibility = View.VISIBLE
             binding.tvHint.setText(R.string.hint_connect_camera)
@@ -599,6 +618,8 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
     }
 
     override fun onCameraOpened(size: Pair<Int, Int>, supportedSizes: List<Pair<Int, Int>>) {
+        captureTimedOut = false
+        binding.captureStatus.visibility = View.GONE
         currentPreviewSize = size
         binding.centerHint.visibility = View.GONE
         binding.btnUsbRetry.visibility = View.GONE
@@ -612,7 +633,39 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
         binding.textureView.post { applyPreviewTransform() }
     }
 
+    override fun onCameraFirstFrame() {
+        captureTimedOut = false
+        binding.captureStatus.visibility = View.GONE
+        binding.centerHint.visibility = View.GONE
+        binding.btnUsbRetry.visibility = View.GONE
+        binding.progressHint.visibility = View.GONE
+    }
+
+    override fun onCameraFirstFrameTimeout() {
+        captureTimedOut = true
+        showFirstFrameTimeout()
+    }
+
+    private fun hasRecentPreviewFrame(now: Long): Boolean =
+        lastTextureUpdateMs?.let { now - it < 2_000L } == true
+
+    private fun showFirstFrameTimeout() {
+        if (engine.isCameraReady()) return
+        binding.centerHint.visibility = View.GONE
+        binding.captureStatus.visibility = View.VISIBLE
+        binding.tvCaptureStatus.setText(
+            if (hasRecentPreviewFrame(SystemClock.elapsedRealtime())) {
+                R.string.capture_preview_only
+            } else {
+                R.string.capture_no_signal
+            }
+        )
+    }
+
     override fun onCameraDetached() {
+        captureTimedOut = false
+        lastTextureUpdateMs = null
+        binding.captureStatus.visibility = View.GONE
         currentPreviewSize = null
         binding.centerHint.visibility = View.VISIBLE
         binding.tvHint.setText(R.string.hint_connect_camera)
@@ -624,6 +677,8 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
     }
 
     override fun onCameraError(message: String) {
+        captureTimedOut = false
+        binding.captureStatus.visibility = View.GONE
         binding.centerHint.visibility = View.VISIBLE
         binding.btnUsbRetry.visibility = View.VISIBLE
         binding.progressHint.visibility = View.GONE

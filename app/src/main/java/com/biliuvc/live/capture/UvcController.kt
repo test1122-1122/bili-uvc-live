@@ -72,6 +72,9 @@ class UvcController(context: Context) {
         /** 摄像头/USB 出错（主线程），实现内部已捕获异常，不会崩溃。 */
         fun onCameraError(message: String)
 
+        fun onFirstFrameReady()
+        fun onFirstFrameTimeout()
+
         fun needsFrameData(): Boolean = true
 
         /** 摄像头 NV21 帧（USB 线程，勿做耗时操作）。 */
@@ -246,6 +249,7 @@ class UvcController(context: Context) {
             startedFlag = false
             synchronized(stateLock) {
                 previewGeneration++
+                captureRun = null
                 pendingSurface = null
                 streamingFlag = false
                 appliedSurface = null
@@ -317,6 +321,7 @@ class UvcController(context: Context) {
             }
             if (uvcCamera != null) {
                 Log.i(TAG, "reconfigure: close/reopen for ${desiredWidth}x${desiredHeight}@${desiredFps}fps")
+                synchronized(stateLock) { pendingSurface = pendingSurface ?: appliedSurface }
                 closeCameraInternal("reconfigure")
             }
             openAuthorizedDevice(device)
@@ -343,6 +348,7 @@ class UvcController(context: Context) {
     fun detachPreview() {
         synchronized(stateLock) {
             previewGeneration++
+            captureRun = null
             pendingSurface = null
             streamingFlag = false
             appliedSurface = null
@@ -361,6 +367,8 @@ class UvcController(context: Context) {
 
     /** 预览是否正在出帧。 */
     fun isStreaming(): Boolean = streamingFlag
+
+    internal val hasCaptureFrame: Boolean get() = captureRun?.ready?.get() == true
 
     /** 最近一次打开成功（或收到帧）的宽高，供 StreamEngine 对齐编码尺寸。 */
     val currentPreviewSize: Pair<Int, Int>?
@@ -615,6 +623,27 @@ class UvcController(context: Context) {
         postToCamera {
             if (!startedFlag) {
                 postError("USB 摄像头尚未启动，请重新插拔摄像头或重开 App")
+                return@postToCamera
+            }
+            val opened = uvcCamera
+            if (opened != null) {
+                synchronized(stateLock) {
+                    val surface = pendingSurface ?: appliedSurface
+                    if (surface != null && !hasCaptureFrame) {
+                        captureRun = null
+                        streamingFlag = false
+                        appliedSurface = null
+                        pendingSurface = null
+                        try {
+                            opened.stopPreview()
+                        } catch (t: Throwable) {
+                            pendingSurface = surface
+                            postError("停止 UVC 预览失败: ${t.message ?: t.javaClass.simpleName}")
+                            return@postToCamera
+                        }
+                        startPreviewLocked(opened, surface)
+                    }
+                }
                 return@postToCamera
             }
             refreshDeviceCache(notify = false)
@@ -900,6 +929,7 @@ class UvcController(context: Context) {
         val block: USBMonitor.UsbControlBlock?
         synchronized(stateLock) {
             previewGeneration++
+            captureRun = null
             streamingFlag = false
             appliedSurface = null
             cam = uvcCamera
@@ -957,6 +987,7 @@ class UvcController(context: Context) {
                 return
             }
             if (streamingFlag) {
+                captureRun = null
                 try {
                     cam.stopPreview()
                 } catch (t: Throwable) {
@@ -969,48 +1000,38 @@ class UvcController(context: Context) {
         }
     }
 
-    /** 必须在持有 [stateLock] 时调用。 */
-    private fun armFirstFrameWatchdog() {
-        previewWatchdog?.let { cameraHandler?.removeCallbacks(it) }
-        val base = frameCounter.get()
-        val watchdog = object : Runnable {
-            override fun run() {
-                if (!streamingFlag) return
-                val frames = frameCounter.get() - base
-                if (frames > 0) {
-                    Log.i(TAG, "first-frame watchdog: got $frames frames")
-                    return
-                }
-                // No automatic fps fallback: a capture card with no HDMI signal legitimately
-                // produces no frames, and silently changing the user's fps would be wrong.
-                Log.e(TAG, "camera opened but no frame received (check HDMI input / cable)")
-                postError("摄像头已打开但收不到画面：请检查 HDMI 输入源/采集卡供电，或拔插后重试（Hagibis 无 HDMI 信号时不会输出画面）")
-            }
-        }
-        previewWatchdog = watchdog
-        cameraHandler?.postDelayed(watchdog, FIRST_FRAME_TIMEOUT_MS)
+    private class CaptureRun {
+        val ready = java.util.concurrent.atomic.AtomicBoolean()
     }
 
-    private fun cancelFirstFrameWatchdog() {
-        previewWatchdog?.let { cameraHandler?.removeCallbacks(it) }
-        previewWatchdog = null
-    }
+    @Volatile
+    private var captureRun: CaptureRun? = null
 
     private fun startPreviewLocked(cam: UVCCamera, surface: SurfaceTexture) {
+        val run = CaptureRun()
+        captureRun = run
         try {
             cam.setPreviewTexture(surface)
-            cam.setFrameCallback(frameCallback, UVCCamera.PIXEL_FORMAT_NV21)
+            val callback = IFrameCallback { frame -> handleFrame(run, frame) }
+            cam.setFrameCallback(callback, UVCCamera.PIXEL_FORMAT_NV21)
             streamingFlag = true
             appliedSurface = surface
             cam.startPreview()
-            armFirstFrameWatchdog()
+            mainHandler.postDelayed({
+                if (captureRun === run && !run.ready.get()) {
+                    Log.w(TAG, "No usable NV21 frame after preview start")
+                    listener?.let { l -> safeListener { l.onFirstFrameTimeout() } }
+                }
+            }, FIRST_FRAME_TIMEOUT_MS)
             Log.i(
                 TAG,
                 "preview started: ${currentSize?.first}x${currentSize?.second} (NV21 frame callback)"
             )
         } catch (t: Throwable) {
+            captureRun = null
             streamingFlag = false
             appliedSurface = null
+            pendingSurface = surface
             Log.e(TAG, "startPreview failed", t)
             try {
                 cam.stopPreview()
@@ -1021,21 +1042,16 @@ class UvcController(context: Context) {
         }
     }
 
-    private val frameCallback = IFrameCallback { frame ->
-        handleFrame(frame)
-    }
-
     private val frameCounter = java.util.concurrent.atomic.AtomicLong()
     internal val previewFrameCount: Long get() = frameCounter.get()
-    private var previewWatchdog: Runnable? = null
 
     /**
      * native 采集线程回调：只做「拷贝成独立数组 + 转发」，绝不做编码/IO。
      * 拷贝是必须的：callback 收到的 ByteBuffer 由 native 复用，且 StreamEngine 的编码队列
      * 会异步持有该帧数据。
      */
-    private fun handleFrame(frame: ByteBuffer?) {
-        if (frame == null || !streamingFlag) return
+    private fun handleFrame(run: CaptureRun, frame: ByteBuffer?) {
+        if (frame == null || captureRun !== run || !streamingFlag) return
         val l = listener ?: return
         val size = currentSize ?: return
         val width = size.first
@@ -1050,6 +1066,11 @@ class UvcController(context: Context) {
                         "(${width}x$height)"
                 )
                 return
+            }
+            if (run.ready.compareAndSet(false, true)) {
+                mainHandler.post {
+                    if (captureRun === run) safeListener { l.onFirstFrameReady() }
+                }
             }
             val count = frameCounter.incrementAndGet()
             if (count % 60L == 0L) {

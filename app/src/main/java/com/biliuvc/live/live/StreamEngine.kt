@@ -29,6 +29,8 @@ class StreamEngine(private val context: Context) {
         fun onCameraOpened(size: Pair<Int, Int>, supportedSizes: List<Pair<Int, Int>>)
         fun onCameraDetached()
         fun onCameraError(message: String)
+        fun onCameraFirstFrame()
+        fun onCameraFirstFrameTimeout()
         fun onStreamState(state: RtmpState, detail: String?)
         fun onStats(snapshot: StreamSnapshot)
         fun onError(message: String)
@@ -125,6 +127,13 @@ class StreamEngine(private val context: Context) {
             mainHandler.post { listener?.onCameraError(message) }
         }
 
+        override fun onFirstFrameReady() {
+            cameraOpened = true
+            listener?.onCameraFirstFrame()
+        }
+
+        override fun onFirstFrameTimeout() { listener?.onCameraFirstFrameTimeout() }
+
         override fun needsFrameData(): Boolean = streaming
 
         override fun onFrame(frame: com.biliuvc.live.capture.UvcFrame) {
@@ -157,6 +166,8 @@ class StreamEngine(private val context: Context) {
     }
 
     fun isCameraOpened(): Boolean = cameraOpened
+
+    fun isCameraReady(): Boolean = cameraOpened && uvc.hasCaptureFrame
 
     fun currentPreviewSize(): Pair<Int, Int>? = currentSize
 
@@ -228,6 +239,10 @@ class StreamEngine(private val context: Context) {
         if (streaming) return false
         if (!cameraOpened) {
             listener?.onError("摄像头未就绪，无法开始推流")
+            return false
+        }
+        if (!isCameraReady()) {
+            listener?.onError(context.getString(com.biliuvc.live.R.string.capture_waiting))
             return false
         }
         val size = currentSize ?: run {

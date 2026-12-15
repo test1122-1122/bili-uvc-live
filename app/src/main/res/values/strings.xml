@@ -95,4 +95,8 @@
     <string name="mic_peak">音频峰值：%1$d dBFS</string>
     <string name="copy_room_link">复制直播间链接</string>
     <string name="room_link_copied">已复制直播间链接</string>
+    <string name="capture_waiting">正在等待可用于推流的画面</string>
+    <string name="capture_preview_only">预览已显示，推流尚未收到有效帧。可重试采集，或在设置中选择 1920×1080（若采集卡支持）。</string>
+    <string name="capture_no_signal">暂未收到采集画面。请检查 HDMI 输入和采集卡供电，再重试采集。</string>
+    <string name="btn_capture_retry">重试采集</string>
 </resources>
