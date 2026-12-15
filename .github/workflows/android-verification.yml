@@ -18,7 +18,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
       - run: bash gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - run: |
           mkdir dist
