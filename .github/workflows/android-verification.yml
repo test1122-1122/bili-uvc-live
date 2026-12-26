@@ -2,7 +2,7 @@ name: Android verification
 
 on:
   push:
-    branches: [fix/uvc-first-frame]
+    branches: [fix/uvc-first-frame, feature/capture-casting]
 
 permissions:
   contents: read
@@ -21,10 +21,10 @@ jobs:
       - run: bash gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - run: |
           mkdir dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/BiliUVC-Live-1.0.14-debug.apk
-          "${ANDROID_HOME}/build-tools/34.0.0/apksigner" verify dist/BiliUVC-Live-1.0.14-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/BiliUVC-Live-1.1.0-debug.apk
+          "${ANDROID_HOME}/build-tools/34.0.0/apksigner" verify dist/BiliUVC-Live-1.1.0-debug.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: BiliUVC-Live-1.0.14-debug
-          path: dist/BiliUVC-Live-1.0.14-debug.apk
+          name: BiliUVC-Live-1.1.0-debug
+          path: dist/BiliUVC-Live-1.1.0-debug.apk
           if-no-files-found: error

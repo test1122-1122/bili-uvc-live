@@ -9,6 +9,8 @@ import com.biliuvc.live.capture.H264Encoder
 import com.biliuvc.live.capture.UvcController
 import com.biliuvc.live.capture.UvcDeviceInfo
 import com.biliuvc.live.data.StreamConfig
+import com.biliuvc.live.cast.CastServer
+import com.biliuvc.live.cast.LocalOutput
 import com.biliuvc.live.rtmp.RtmpPublisher
 import com.biliuvc.live.rtmp.RtmpState
 import com.biliuvc.live.rtmp.RtmpStats
@@ -33,6 +35,8 @@ class StreamEngine(private val context: Context) {
         fun onCameraFirstFrameTimeout()
         fun onStreamState(state: RtmpState, detail: String?)
         fun onStats(snapshot: StreamSnapshot)
+        fun onLocalReady()
+        fun onLocalFinished(path: String?, error: String?)
         fun onError(message: String)
     }
 
@@ -63,6 +67,11 @@ class StreamEngine(private val context: Context) {
     private var listener: Listener? = null
 
     private var publisher: RtmpPublisher? = null
+    private var local: LocalOutput? = null
+    internal var castServer: CastServer? = null
+        private set
+
+    @Volatile
     private var videoEncoder: H264Encoder? = null
     private var audioEncoder: AacEncoder? = null
 
@@ -95,7 +104,10 @@ class StreamEngine(private val context: Context) {
 
         override fun onDeviceDetached(device: UvcDeviceInfo) {
             cameraOpened = false
-            if (streaming) {
+            if (local != null) {
+                stopLocal()
+                mainHandler.post { listener?.onCameraDetached() }
+            } else if (streaming) {
                 mainHandler.post {
                     listener?.onCameraDetached()
                     listener?.onError("UVC 摄像头已断开，直播已停止")
@@ -118,7 +130,9 @@ class StreamEngine(private val context: Context) {
 
         override fun onCameraError(message: String) {
             cameraOpened = false
-            if (streaming) {
+            if (local != null) {
+                stopLocal()
+            } else if (streaming) {
                 // Never keep an RTMP connection alive without a video source: viewers would see
                 // a frozen/black stream and the Bilibili room would stay "live" with no content.
                 stopStreaming()
@@ -157,6 +171,8 @@ class StreamEngine(private val context: Context) {
     }
 
     fun isStreaming(): Boolean = streaming
+
+    fun isLocalActive(): Boolean = local != null
 
     val microphoneMuted: Boolean?
         get() = audioEncoder?.takeIf { it.microphoneActive }?.monitor?.muted
@@ -236,7 +252,7 @@ class StreamEngine(private val context: Context) {
      * @return false when the request is rejected synchronously (already streaming, no camera...).
      */
     fun startStreaming(rtmpAddr: String, rtmpCode: String, config: StreamConfig): Boolean {
-        if (streaming) return false
+        if (streaming || local != null) return false
         if (!cameraOpened) {
             listener?.onError("摄像头未就绪，无法开始推流")
             return false
@@ -256,29 +272,16 @@ class StreamEngine(private val context: Context) {
         val width = size.first - size.first % 2
         val height = size.second - size.second % 2
 
-        val enc = H264Encoder(
-            width = width,
-            height = height,
-            fps = config.fps,
-            bitrateBps = config.videoBitrateBps,
-            listener = object : H264Encoder.Listener {
-                override fun onEncoded(annexB: ByteArray, ptsUs: Long) {
-                    publisher?.sendVideoFrame(annexB, ptsUs)
-                }
-
-                override fun onError(message: String) {
-                    mainHandler.post { listener?.onError("视频编码失败: $message") }
-                }
-            }
-        )
-        val pub = RtmpPublisher(object : RtmpPublisher.Listener {
+        lateinit var pub: RtmpPublisher
+        pub = RtmpPublisher(object : RtmpPublisher.Listener {
             override fun onState(state: RtmpState, detail: String?) {
                 // Force an IDR as soon as the server accepts the publish command so that
                 // viewers see the first frame immediately instead of waiting for the 2s GOP.
-                if (state == RtmpState.PUBLISHING) {
-                    videoEncoder?.requestKeyFrame()
+                mainHandler.post {
+                    if (publisher !== pub) return@post
+                    if (state == RtmpState.PUBLISHING) videoEncoder?.requestKeyFrame()
+                    listener?.onStreamState(state, detail)
                 }
-                mainHandler.post { listener?.onStreamState(state, detail) }
             }
 
             override fun onStats(stats: RtmpStats) {
@@ -286,12 +289,84 @@ class StreamEngine(private val context: Context) {
             }
 
             override fun onError(message: String, cause: Throwable?) {
-                mainHandler.post { listener?.onStreamState(RtmpState.ERROR, message) }
+                mainHandler.post {
+                    if (publisher === pub) listener?.onStreamState(RtmpState.ERROR, message)
+                }
             }
         })
         pub.setVideoInfo(width, height, config.fps)
         pub.setAudioInfo(config.audioSampleRate, config.audioChannels)
 
+        publisher = pub
+        startEncoders(config.copy(width = width, height = height), pub, null)
+        pub.connect(target.originalUrl)
+        startStatsTicker()
+        return true
+    }
+
+    fun startLocal(config: StreamConfig, record: Boolean, cast: Boolean): Boolean {
+        val size = currentSize ?: return false
+        if (!isCameraReady() || streaming || local != null || (!record && !cast)) return false
+        val actual = config.copy(width = size.first, height = size.second)
+        val output = LocalOutput(context.applicationContext, actual, record, cast,
+            onReady = { server ->
+                mainHandler.post {
+                    if (local != null && streaming) {
+                        castServer = server
+                        listener?.onLocalReady()
+                    }
+                }
+            },
+            onFinish = { path, error ->
+                mainHandler.post {
+                    if (streaming) stopLocal()
+                    local = null
+                    listener?.onLocalFinished(path, error)
+                }
+            }
+        )
+        local = output
+        startEncoders(actual, null, output)
+        output.start()
+        return true
+    }
+
+    fun stopLocal() {
+        val output = local ?: return
+        if (!streaming) return
+        streaming = false
+        castServer = null
+        val video = videoEncoder
+        val audio = audioEncoder
+        videoEncoder = null
+        audioEncoder = null
+        cleanupExecutor.execute {
+            runCatching { audio?.stop() }
+            runCatching { video?.stop() }
+            output.stop()
+        }
+    }
+
+    private fun startEncoders(config: StreamConfig, pub: RtmpPublisher?, output: LocalOutput?) {
+        val width = config.width
+        val height = config.height
+        val enc = H264Encoder(
+            width = width,
+            height = height,
+            fps = config.fps,
+            bitrateBps = config.videoBitrateBps,
+            listener = object : H264Encoder.Listener {
+                override fun onEncoded(annexB: ByteArray, ptsUs: Long, keyFrame: Boolean) {
+                    pub?.sendVideoFrame(annexB, ptsUs)
+                    output?.offer(annexB, ptsUs, video = true, key = keyFrame)
+                }
+
+                override fun onError(message: String) {
+                    if (output != null) output.stop("视频编码失败: $message")
+                    else mainHandler.post { listener?.onError("视频编码失败: $message") }
+                }
+            }
+        )
         val aac = if (config.audioEnabled) {
             AacEncoder(
                 sampleRate = config.audioSampleRate,
@@ -299,15 +374,17 @@ class StreamEngine(private val context: Context) {
                 bitrateBps = config.audioBitrateBps,
                 listener = object : AacEncoder.Listener {
                     override fun onConfig(asc: ByteArray) {
-                        pub.setAudioSpecificConfig(asc)
+                        pub?.setAudioSpecificConfig(asc)
                     }
 
                     override fun onEncoded(rawAac: ByteArray, ptsUs: Long) {
-                        pub.sendAudioFrame(rawAac, ptsUs)
+                        pub?.sendAudioFrame(rawAac, ptsUs)
+                        output?.offer(rawAac, ptsUs, video = false, key = false)
                     }
 
                     override fun onError(message: String) {
-                        mainHandler.post { listener?.onError("音频编码失败: $message") }
+                        if (output != null) output.stop("音频编码失败: $message")
+                        else mainHandler.post { listener?.onError("音频编码失败: $message") }
                     }
                 }
             )
@@ -315,20 +392,16 @@ class StreamEngine(private val context: Context) {
             null
         }
 
-        publisher = pub
         videoEncoder = enc
         audioEncoder = aac
         streaming = true
         enc.start()
         aac?.start()
-        pub.connect(target.originalUrl)
-        startStatsTicker()
-        return true
     }
 
     /** Disconnects RTMP, stops encoders. Idempotent. */
     fun stopStreaming() {
-        if (!streaming && publisher == null) return
+        if (publisher == null) return
         streaming = false
         stopStatsTicker()
         val oldPublisher = publisher
@@ -337,7 +410,7 @@ class StreamEngine(private val context: Context) {
         publisher = null
         videoEncoder = null
         audioEncoder = null
-        mainHandler.post { listener?.onStreamState(RtmpState.STOPPED, null) }
+        mainHandler.post { if (!streaming) listener?.onStreamState(RtmpState.STOPPED, null) }
         // Encoder/publisher stop() joins internal threads; run it off the main thread to avoid ANRs.
         cleanupExecutor.execute {
             runCatching { oldAudio?.stop() }
@@ -348,6 +421,7 @@ class StreamEngine(private val context: Context) {
 
     /** Stops everything (camera + stream). */
     fun release() {
+        stopLocal()
         stopStreaming()
         started = false
         previewSurface = null

@@ -54,7 +54,7 @@ class H264Encoder(
 
     interface Listener {
         /** Annex-B 编码帧（关键帧已含 SPS/PPS）；回调在编码线程。 */
-        fun onEncoded(annexB: ByteArray, ptsUs: Long)
+        fun onEncoded(annexB: ByteArray, ptsUs: Long, keyFrame: Boolean)
 
         /** 编码器错误（已捕获异常，不崩溃）；回调在编码线程。 */
         fun onError(message: String)
@@ -555,7 +555,7 @@ class H264Encoder(
             }
         }
         try {
-            listener.onEncoded(data, ptsUs)
+            listener.onEncoded(data, ptsUs, isKeyFrame)
         } catch (t: Throwable) {
             Log.w(TAG, "listener.onEncoded threw", t)
         }

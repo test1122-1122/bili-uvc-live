@@ -205,56 +205,89 @@
         android:layout_marginBottom="16dp"
         android:background="@drawable/panel_bg"
         android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:orientation="vertical"
         android:paddingHorizontal="8dp"
         android:paddingVertical="8dp">
 
-        <Button
-            android:id="@+id/btnLogin"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:backgroundTint="@color/panel_black_solid"
-            android:minWidth="0dp"
-            android:text="@string/btn_login"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/btnSettings"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:backgroundTint="@color/panel_black_solid"
-            android:minWidth="0dp"
-            android:text="@string/btn_settings"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
+            <Button
+                android:id="@+id/btnLocal"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/local_output"
+                android:textColor="@color/bili_pink"
+                android:textSize="14sp" />
 
-        <Button
-            android:id="@+id/btnMute"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:backgroundTint="@color/panel_black_solid"
-            android:visibility="gone"
-            android:minWidth="0dp"
-            android:text="@string/mute_mic"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
+            <TextView
+                android:id="@+id/localStatus"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="end"
+                android:paddingEnd="10dp"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+        </LinearLayout>
 
-        <Button
-            android:id="@+id/btnStream"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:backgroundTint="@color/bili_pink"
-            android:minWidth="0dp"
-            android:text="@string/btn_start"
-            android:textColor="@android:color/white"
-            android:textSize="13sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnLogin"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:backgroundTint="@color/panel_black_solid"
+                android:minWidth="0dp"
+                android:text="@string/btn_login"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnSettings"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/panel_black_solid"
+                android:minWidth="0dp"
+                android:text="@string/btn_settings"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnMute"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/panel_black_solid"
+                android:visibility="gone"
+                android:minWidth="0dp"
+                android:text="@string/mute_mic"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnStream"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/bili_pink"
+                android:minWidth="0dp"
+                android:text="@string/btn_start"
+                android:textColor="@android:color/white"
+                android:textSize="13sp" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>

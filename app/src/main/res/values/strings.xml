@@ -99,4 +99,12 @@
     <string name="capture_preview_only">预览已显示，推流尚未收到有效帧。可重试采集，或在设置中选择 1920×1080（若采集卡支持）。</string>
     <string name="capture_no_signal">暂未收到采集画面。请检查 HDMI 输入和采集卡供电，再重试采集。</string>
     <string name="btn_capture_retry">重试采集</string>
+    <string name="local_output">录像 / 投屏</string>
+    <string name="cast_title">局域网投屏</string>
+    <string name="cast_hint">同一局域网内，用 VLC 等播放器打开下方 HLS 地址，或选择支持 DLNA 的电视。</string>
+    <string name="cast_qr">HLS 播放地址二维码</string>
+    <string name="copy_hls">复制 HLS 地址</string>
+    <string name="copy_ts">复制直连 TS 地址</string>
+    <string name="find_tv">搜索 DLNA 设备</string>
+    <string name="close_cast_panel">返回预览</string>
 </resources>

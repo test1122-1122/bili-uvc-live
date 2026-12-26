@@ -23,6 +23,7 @@ import android.text.method.ScrollingMovementMethod
 import android.view.WindowManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import com.biliuvc.live.R
 import com.biliuvc.live.bili.BiliApi
@@ -62,6 +63,23 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
     private var captureTimedOut = false
     private var lastTextureUpdateMs: Long? = null
     private var currentPreviewSize: Pair<Int, Int>? = null
+    private var castDialog: CastDialog? = null
+    private var localMode = ""
+    private var localStartedAt = 0L
+    private var recordWithCast = false
+    private val storagePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startLocal(true, recordWithCast) else toast("未授予存储权限，无法保存录像")
+    }
+    private val localTicker = object : Runnable {
+        override fun run() {
+            if (!engine.isLocalActive() || !engine.isStreaming()) return
+            val elapsed = SystemClock.elapsedRealtime() - localStartedAt
+            binding.localStatus.text = "$localMode · ${UiFormat.duration(elapsed)}"
+            updateMicrophoneControls()
+            main.postDelayed(this, 1000)
+        }
+    }
+
     private var liveConnected = false
     private var startInProgress = false
     private var stopping = false
@@ -267,10 +285,101 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
             engine.toggleMicrophoneMute()
             updateMicrophoneControls()
         }
+        binding.btnLocal.setOnClickListener {
+            if (engine.isLocalActive()) showCastDialog() else chooseLocalOutput()
+        }
         binding.btnSettings.setOnClickListener { showSettings() }
         binding.btnStream.setOnClickListener {
-            if (liveConnected || startInProgress) stopLiveInternal(stopBili = true) else startLiveFlow()
+            when {
+                engine.isLocalActive() -> finishLocal()
+                liveConnected || startInProgress -> stopLiveInternal(stopBili = true)
+                else -> startLiveFlow()
+            }
         }
+    }
+
+    private fun chooseLocalOutput() {
+        if (liveConnected || startInProgress || stopping || faceAuthPolling) return
+        if (!engine.isCameraReady()) {
+            toast(getString(if (engine.isCameraOpened()) R.string.capture_waiting else R.string.live_need_camera))
+            return
+        }
+        val choices = booleanArrayOf(false, true)
+        val audio = if (effectiveConfig().audioEnabled) "使用手机麦克风" else "仅视频"
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("录像 / 投屏")
+            .setMultiChoiceItems(arrayOf("保存 MP4 到相册", "局域网投屏 · DLNA / HLS"), choices) { dialog, index, checked ->
+                choices[index] = checked
+                (dialog as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = choices.any { it }
+            }
+            .setView(android.widget.TextView(this).apply {
+                val pad = (24 * resources.displayMetrics.density).toInt()
+                setPadding(pad, 0, pad, pad / 2)
+                text = "$audio。退到后台时停止并保存录像。投屏期间，同一网络内持有播放地址的设备可观看。"
+            })
+            .setNegativeButton("取消", null)
+            .setPositiveButton("开始") { _, _ -> startLocal(choices[0], choices[1]) }
+            .create()
+        dialog.show()
+    }
+
+    private fun startLocal(record: Boolean, cast: Boolean) {
+        if (isDestroyed || isFinishing || startInProgress || liveConnected || stopping) return
+        if (record && android.os.Build.VERSION.SDK_INT < 29 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            recordWithCast = cast
+            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        if (!engine.startLocal(effectiveConfig(), record, cast)) {
+            toast(getString(R.string.capture_waiting))
+            return
+        }
+        localMode = when {
+            record && cast -> "录像和投屏中"
+            record -> "录像中"
+            else -> "投屏中"
+        }
+        binding.localStatus.text = "正在启动…"
+        binding.btnLogin.isEnabled = false
+        binding.btnSettings.isEnabled = false
+        binding.btnLocal.isEnabled = false
+        binding.btnStream.text = if (record) "停止并保存" else "停止投屏"
+    }
+
+    override fun onLocalReady() {
+        localStartedAt = SystemClock.elapsedRealtime()
+        localTicker.run()
+        binding.btnLocal.isEnabled = engine.castServer != null
+        binding.btnLocal.text = if (engine.castServer != null) "投屏设备与地址" else "MP4"
+        showCastDialog()
+    }
+
+    private fun showCastDialog() {
+        val server = engine.castServer ?: return
+        castDialog?.dismiss()
+        castDialog = CastDialog(this, server).also { it.show() }
+    }
+
+    private fun finishLocal() {
+        castDialog?.dismiss()
+        main.removeCallbacks(localTicker)
+        binding.btnStream.isEnabled = false
+        binding.btnLocal.isEnabled = false
+        binding.localStatus.text = "正在结束…"
+        engine.stopLocal()
+    }
+
+    override fun onLocalFinished(path: String?, error: String?) {
+        main.removeCallbacks(localTicker)
+        castDialog?.dismiss()
+        castDialog = null
+        if (isDestroyed) return
+        resetIdleUi()
+        binding.localStatus.text = ""
+        binding.btnLocal.setText(R.string.local_output)
+        val saved = path?.let { "录像已保存到 $it" }
+        toast(listOfNotNull(error, saved).joinToString("\n").ifEmpty { "投屏已结束" })
     }
 
     // ------------------------------------------------------------------ session / login
@@ -409,6 +518,7 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
     private fun startLiveAsync(s: BiliSession) {
         if (startInProgress) return
         startInProgress = true
+        binding.btnLocal.isEnabled = false
         val attempt = ++liveAttemptId
         binding.btnStream.isEnabled = false
         binding.tvLiveState.visibility = View.VISIBLE
@@ -568,6 +678,7 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
         liveConnected = false
         startInProgress = false
         binding.btnLogin.isEnabled = true
+        binding.btnLocal.isEnabled = true
         binding.btnMute.visibility = View.GONE
         binding.tvAudioLevel.visibility = View.GONE
         binding.btnSettings.visibility = View.VISIBLE
@@ -590,10 +701,10 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
     }
 
     private fun updateMicrophoneControls(peakDbfs: Int? = null) {
-        val muted = engine.microphoneMuted.takeIf { liveConnected && !stopping }
+        val muted = engine.microphoneMuted.takeIf { (liveConnected || engine.isLocalActive()) && !stopping }
         binding.btnMute.visibility = if (muted != null) View.VISIBLE else View.GONE
         binding.btnSettings.visibility = if (muted == null) View.VISIBLE else View.GONE
-        binding.tvAudioLevel.visibility = if (muted != null) View.VISIBLE else View.GONE
+        binding.tvAudioLevel.visibility = if (muted != null && (liveConnected || muted)) View.VISIBLE else View.GONE
         if (muted == null) return
         binding.btnMute.setText(if (muted) R.string.unmute_mic else R.string.mute_mic)
         binding.tvAudioLevel.text = when {
@@ -766,6 +877,7 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
 
     override fun onStop() {
         super.onStop()
+        if (engine.isLocalActive()) finishLocal()
         if (liveConnected || startInProgress) {
             stopLiveInternal(stopBili = true)
         }
@@ -776,6 +888,7 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
         loginDialog?.dismiss()
         loginDialog = null
         dismissFaceAuth()
+        engine.setListener(null)
         engine.release()
         // shutdown() lets an already queued stopLive request run; shutdownNow() would cancel it
         // and could leave a dangling Bilibili live session.
@@ -784,6 +897,10 @@ class MainActivity : AppCompatActivity(), StreamEngine.Listener {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if (engine.isLocalActive()) {
+            finishLocal()
+            return
+        }
         if (liveConnected || startInProgress) {
             val now = System.currentTimeMillis()
             if (now - lastBackPressMs <= 2_000L) {
